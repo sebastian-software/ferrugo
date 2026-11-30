@@ -8,6 +8,8 @@
 
 #[cfg(all(test, any(unix, windows)))]
 mod benchmark_process_tests;
+#[cfg(unix)]
+mod benchmark_signals;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::env;
@@ -586,6 +588,12 @@ fn benchmark_repeat_native_command(args: &[OsString]) -> Result<(), CliError> {
 
 fn benchmark_matrix_command(args: &[OsString]) -> Result<(), CliError> {
     let mut config = BenchmarkMatrixConfig::parse(args)?;
+    #[cfg(unix)]
+    benchmark_signals::install().map_err(|source| {
+        CliError::Process(format!(
+            "failed to install benchmark signal handlers: {source}"
+        ))
+    })?;
     config.process_startup_baseline_ms = measure_process_startup_baseline();
     config.oracle_versions = benchmark_oracle_version_statuses(&config)?;
     let output_path = config.output.clone();
@@ -6482,6 +6490,8 @@ fn run_measured_process_once(
     #[cfg(windows)]
     command.wrap(JobObject);
 
+    #[cfg(unix)]
+    let signals = benchmark_signals::ActiveMeasurement::begin();
     let started = Instant::now();
     let mut child = command.spawn().map_err(|source| CliError::Io {
         path: if time_mode.is_some() {
@@ -6504,33 +6514,42 @@ fn run_measured_process_once(
         )));
     }
 
+    let mut exit = None;
     let outcome = loop {
-        match child.inner_mut().try_wait() {
-            Ok(Some(status)) => {
-                let process_elapsed = started.elapsed();
-                // Descendants can retain stderr after the group leader exits.
-                match stderr_tail.recv_timeout(timeout.saturating_sub(process_elapsed)) {
-                    Ok(stderr) => break Some((status, process_elapsed, stderr)),
-                    Err(RecvTimeoutError::Timeout) => break None,
-                    Err(RecvTimeoutError::Disconnected) => {
-                        stop_benchmark_process(child.as_mut())?;
-                        return Err(CliError::Process("benchmark stderr reader stopped".into()));
-                    }
+        #[cfg(unix)]
+        if signals.interrupted() {
+            break None;
+        }
+        if exit.is_none() {
+            exit = match child.inner_mut().try_wait() {
+                Ok(status) => status.map(|status| (status, started.elapsed())),
+                Err(source) => {
+                    stop_benchmark_process(child.as_mut())?;
+                    return Err(CliError::Process(format!(
+                        "failed to poll benchmark process: {source}"
+                    )));
                 }
-            }
-            Ok(None) => {}
-            Err(source) => {
-                stop_benchmark_process(child.as_mut())?;
-                return Err(CliError::Process(format!(
-                    "failed to poll benchmark process: {source}"
-                )));
-            }
+            };
         }
         let remaining = timeout.saturating_sub(started.elapsed());
+        let poll_interval = WORKER_POLL_INTERVAL.min(remaining);
+        if let Some((status, process_elapsed)) = exit {
+            // Descendants can retain stderr after the group leader exits.
+            // Poll while waiting for EOF so cancellation still reaches them.
+            match stderr_tail.recv_timeout(poll_interval) {
+                Ok(stderr) => break Some((status, process_elapsed, stderr)),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    stop_benchmark_process(child.as_mut())?;
+                    return Err(CliError::Process("benchmark stderr reader stopped".into()));
+                }
+            }
+        } else {
+            thread::sleep(poll_interval);
+        }
         if remaining.is_zero() {
             break None;
         }
-        thread::sleep(WORKER_POLL_INTERVAL.min(remaining));
     };
 
     let memory_source = time_mode.map_or("unavailable", TimeMeasurementMode::source);

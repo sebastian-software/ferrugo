@@ -23,6 +23,7 @@ process-wrap = { version = "8.2.2", default-features = false, features = ["std",
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+signal-hook = { version = "0.4", default-features = false }
 
 [package.metadata.docs.rs]
 no-default-features = true
