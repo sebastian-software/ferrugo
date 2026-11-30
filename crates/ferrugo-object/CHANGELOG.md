@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.5.1](https://github.com/sebastian-software/ferrugo/compare/ferrugo-object-v0.5.0...ferrugo-object-v0.5.1) (2026-11-30)
+
+
+### Miscellaneous Chores
+
+* **ferrugo-object:** Synchronize ferrugo versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * ferrugo-syntax bumped from 0.5.0 to 0.5.1
+
 ## [0.5.0](https://github.com/sebastian-software/ferrugo/compare/ferrugo-object-v0.4.0...ferrugo-object-v0.5.0) (2026-07-05)
 
 

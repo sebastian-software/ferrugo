@@ -130,7 +130,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-native",
  "ferrugo-thumbnail",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-content"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-object",
  "ferrugo-syntax",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-native"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-content",
  "ferrugo-object",
@@ -159,7 +159,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-node"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-native",
  "ferrugo-thumbnail",
@@ -170,7 +170,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-object"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "aes",
  "cbc",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-render"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-content",
  "ferrugo-object",
@@ -196,19 +196,19 @@ dependencies = [
 
 [[package]]
 name = "ferrugo-simd"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "ferrugo-syntax"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "ferrugo-thumbnail"
-version = "0.5.0"
+version = "0.5.1"
 
 [[package]]
 name = "ferrugo-wasm-smoke"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ferrugo-native",
  "ferrugo-thumbnail",
