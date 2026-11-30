@@ -70,6 +70,11 @@ back to sampled process RSS. Ferrugo's native gates also enforce deterministic
 pixel, decoded-image, display-list, font, transparency, cache, and output-byte
 budgets.
 
+The cold-process runner keeps the last 64 KiB of standard error for
+diagnostics and RSS parsing. On Unix, a timeout stops the renderer and its
+timing wrapper as a process group. On Windows, the timeout applies to the
+direct renderer process.
+
 PDFium, Poppler, Ghostscript, and MuPDF are external cold-process oracles.
 PDFium is configured through `--pdfium PATH` or `FERRUGO_PDFIUM_RENDERER`;
 Poppler uses `pdftoppm`; Ghostscript uses `gs` or `FERRUGO_GHOSTSCRIPT`; MuPDF

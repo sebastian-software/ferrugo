@@ -170,12 +170,13 @@ fn built_cli_should_reject_removed_pdfium_binding_commands() {
 fn built_cli_should_stop_renderer_on_interrupt_and_termination() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
-    use std::os::unix::process::ExitStatusExt;
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::Stdio;
     use std::thread;
     use std::time::{Duration, Instant};
 
-    use process_wrap::std::{ProcessGroup, StdCommandWrap};
+    use nix::sys::signal::{killpg, Signal};
+    use nix::unistd::Pid;
 
     let root = unique_target_path("benchmark-signal", "dir");
     fs::create_dir(&root).expect("create benchmark signal fixture directory");
@@ -203,10 +204,23 @@ wait
         .expect("make benchmark renderer fixture executable");
 
     for direct in [false, true] {
-        for signal in [libc::SIGINT, libc::SIGTERM] {
-            let heartbeat = root.join(format!("heartbeat-{direct}-{signal}"));
-            let mut command = Command::new(env!("CARGO_BIN_EXE_ferrugo"));
+        for (signal, inherited_ignore) in [
+            (Signal::SIGHUP, false),
+            (Signal::SIGINT, false),
+            (Signal::SIGQUIT, false),
+            (Signal::SIGTERM, false),
+            (Signal::SIGHUP, true),
+            (Signal::SIGINT, true),
+        ] {
+            let heartbeat = root.join(format!("heartbeat-{direct}-{signal}-{inherited_ignore}"));
+            let shell_script = match (signal, inherited_ignore) {
+                (Signal::SIGHUP, true) => "trap '' HUP; exec \"$@\"",
+                (Signal::SIGINT, true) => "trap '' INT; exec \"$@\"",
+                _ => "ulimit -c 0; exec \"$@\"",
+            };
+            let mut command = Command::new("/bin/sh");
             command
+                .args(["-c", shell_script, "sh", env!("CARGO_BIN_EXE_ferrugo")])
                 .arg("benchmark-matrix")
                 .arg(fixture("text-page.pdf"))
                 .args([
@@ -222,36 +236,44 @@ wait
                 .arg("--artifact-dir")
                 .arg(&root)
                 .env("FERRUGO_TEST_HEARTBEAT", &heartbeat)
-                .stdout(Stdio::null());
+                .stdout(Stdio::null())
+                .process_group(0);
             if direct {
                 // /usr/bin/time's capability probe uses `true` from PATH.
                 command.env("PATH", &root);
             }
-            let mut command = StdCommandWrap::from(command);
             let mut child = command
-                .wrap(ProcessGroup::leader())
                 .spawn()
                 .expect("start benchmark CLI in its own foreground group");
+            let pgid = Pid::from_raw(child.id() as i32);
 
             let started = Instant::now();
             while !fs::metadata(&heartbeat).is_ok_and(|file| file.len() > 0) {
                 if started.elapsed() > Duration::from_secs(5) {
-                    let _ = child.kill();
+                    let _ = killpg(pgid, Signal::SIGKILL);
+                    let _ = child.wait();
                     panic!("benchmark renderer did not start");
                 }
                 thread::sleep(Duration::from_millis(10));
             }
-            child
-                .signal(signal)
-                .expect("signal the benchmark CLI group");
+            killpg(pgid, signal).expect("signal the benchmark CLI group");
+            let terminating_signal = if inherited_ignore {
+                thread::sleep(Duration::from_millis(150));
+                assert!(child.try_wait().expect("poll benchmark CLI").is_none());
+                killpg(pgid, Signal::SIGTERM).expect("terminate the benchmark CLI group");
+                Signal::SIGTERM
+            } else {
+                signal
+            };
 
             let signaled = Instant::now();
             let status = loop {
-                if let Some(status) = child.inner_mut().try_wait().expect("poll benchmark CLI") {
+                if let Some(status) = child.try_wait().expect("poll benchmark CLI") {
                     break status;
                 }
                 if signaled.elapsed() > Duration::from_secs(2) {
-                    let _ = child.kill();
+                    let _ = killpg(pgid, Signal::SIGKILL);
+                    let _ = child.wait();
                     panic!("benchmark CLI did not exit after signal {signal}");
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -261,8 +283,15 @@ wait
             let later = fs::metadata(&heartbeat)
                 .expect("later renderer heartbeat")
                 .len();
-            assert_eq!(status.signal(), Some(signal), "direct renderer = {direct}");
-            assert_eq!(stopped, later, "renderer survived signal {signal}");
+            assert_eq!(
+                status.signal(),
+                Some(terminating_signal as i32),
+                "direct renderer = {direct}"
+            );
+            assert_eq!(
+                stopped, later,
+                "renderer survived signal {terminating_signal}"
+            );
         }
     }
 

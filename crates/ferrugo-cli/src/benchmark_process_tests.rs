@@ -1,4 +1,5 @@
 use std::io::Write;
+#[cfg(unix)]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::*;
@@ -55,6 +56,7 @@ fn noisy_renderers_keep_the_exit_status_rss_and_diagnostic_tail() {
 }
 
 #[test]
+#[cfg(unix)]
 fn timed_out_renderers_stop_descendants_even_if_the_leader_exited() {
     for time_mode in fixture_modes() {
         for mode in ["wait-for-heartbeat", "leave-heartbeat-running"] {

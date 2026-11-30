@@ -1,6 +1,6 @@
 //! Command-line entry point for Ferrugo thumbnail and renderer diagnostics.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(
     not(test),
     deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
@@ -17,6 +17,8 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -37,11 +39,12 @@ use ferrugo_thumbnail::{
     PngRowStreamEncoder, Rgba, ThumbnailBackend, ThumbnailError, ThumbnailOptions,
     DEFAULT_MAX_EDGE, DEFAULT_PAGE_INDEX, DEFAULT_TIMEOUT,
 };
-#[cfg(windows)]
-use process_wrap::std::JobObject;
 #[cfg(unix)]
-use process_wrap::std::ProcessGroup;
-use process_wrap::std::{StdChildWrapper, StdCommandWrap};
+use nix::{
+    errno::Errno,
+    sys::signal::{killpg, Signal},
+    unistd::Pid,
+};
 
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const BENCHMARK_STDERR_LIMIT: usize = 64 * 1024;
@@ -6484,11 +6487,8 @@ fn run_measured_process_once(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
-    let mut command = StdCommandWrap::from(command);
     #[cfg(unix)]
-    command.wrap(ProcessGroup::leader());
-    #[cfg(windows)]
-    command.wrap(JobObject);
+    command.process_group(0);
 
     #[cfg(unix)]
     let signals = benchmark_signals::ActiveMeasurement::begin();
@@ -6502,13 +6502,13 @@ fn run_measured_process_once(
         source,
     })?;
 
-    let stderr = child.stderr().take();
+    let stderr = child.stderr.take();
     let (sender, stderr_tail) = mpsc::sync_channel(1);
     if let Err(source) = thread::Builder::new().spawn(move || {
         let tail = stderr.map_or_else(|| Ok(String::new()), read_benchmark_stderr_tail);
         let _ = sender.send(tail);
     }) {
-        stop_benchmark_process(child.as_mut())?;
+        stop_benchmark_process(&mut child)?;
         return Err(CliError::Process(format!(
             "failed to start benchmark stderr reader: {source}"
         )));
@@ -6521,10 +6521,10 @@ fn run_measured_process_once(
             break None;
         }
         if exit.is_none() {
-            exit = match child.inner_mut().try_wait() {
+            exit = match child.try_wait() {
                 Ok(status) => status.map(|status| (status, started.elapsed())),
                 Err(source) => {
-                    stop_benchmark_process(child.as_mut())?;
+                    stop_benchmark_process(&mut child)?;
                     return Err(CliError::Process(format!(
                         "failed to poll benchmark process: {source}"
                     )));
@@ -6540,7 +6540,7 @@ fn run_measured_process_once(
                 Ok(stderr) => break Some((status, process_elapsed, stderr)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    stop_benchmark_process(child.as_mut())?;
+                    stop_benchmark_process(&mut child)?;
                     return Err(CliError::Process("benchmark stderr reader stopped".into()));
                 }
             }
@@ -6554,7 +6554,7 @@ fn run_measured_process_once(
 
     let memory_source = time_mode.map_or("unavailable", TimeMeasurementMode::source);
     let Some((status, process_elapsed, stderr)) = outcome else {
-        stop_benchmark_process(child.as_mut())?;
+        stop_benchmark_process(&mut child)?;
         // Give killed descendants time to close stderr. A process outside
         // the group can still own the pipe, so keep cleanup bounded.
         let _ = stderr_tail.recv_timeout(WORKER_POLL_INTERVAL);
@@ -6580,22 +6580,22 @@ fn run_measured_process_once(
     })
 }
 
-fn stop_benchmark_process(child: &mut dyn StdChildWrapper) -> Result<(), CliError> {
-    if let Err(source) = child.start_kill() {
-        // A leader may exit just before the deadline and leave no group to signal.
-        #[cfg(unix)]
-        let group_gone = source.raw_os_error() == Some(libc::ESRCH);
-        #[cfg(not(unix))]
-        let group_gone = false;
-        if !group_gone {
-            return Err(CliError::Process(format!(
-                "failed to terminate benchmark process tree: {source}"
-            )));
+fn stop_benchmark_process(child: &mut Child) -> Result<(), CliError> {
+    #[cfg(unix)]
+    let terminated = {
+        // The PID came from the OS and fits Unix's signed pid_t.
+        let pgid = Pid::from_raw(child.id() as i32);
+        match killpg(pgid, Signal::SIGKILL) {
+            Ok(()) | Err(Errno::ESRCH) => Ok(()),
+            Err(error) => Err(io::Error::from(error)),
         }
-    }
-    // Reap the direct child. The group/job kill also reaches the renderer
-    // and any descendants, including when /usr/bin/time is the leader.
-    child.inner_mut().wait().map_err(|source| {
+    };
+    #[cfg(not(unix))]
+    let terminated = child.kill();
+    terminated.map_err(|source| {
+        CliError::Process(format!("failed to terminate benchmark process: {source}"))
+    })?;
+    child.wait().map_err(|source| {
         CliError::Process(format!("failed to reap benchmark process: {source}"))
     })?;
     Ok(())
