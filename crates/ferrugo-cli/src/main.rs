@@ -21,7 +21,7 @@ use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -6514,46 +6514,45 @@ fn run_measured_process_once(
         )));
     }
 
-    let mut exit = None;
-    let outcome = loop {
+    let mut stderr = None;
+    let status = loop {
         #[cfg(unix)]
         if signals.interrupted() {
             break None;
         }
-        if exit.is_none() {
-            exit = match child.try_wait() {
-                Ok(status) => status.map(|status| (status, started.elapsed())),
+        if stderr.is_none() {
+            match stderr_tail.try_recv() {
+                Ok(tail) => stderr = Some(tail),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    stop_benchmark_process(&mut child)?;
+                    return Err(CliError::Process("benchmark stderr reader stopped".into()));
+                }
+            }
+        }
+        // Keep the group leader's PID reserved while a descendant may hold
+        // stderr open, so cleanup cannot signal a recycled group ID.
+        if stderr.is_some() {
+            match child.try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => {}
                 Err(source) => {
                     stop_benchmark_process(&mut child)?;
                     return Err(CliError::Process(format!(
                         "failed to poll benchmark process: {source}"
                     )));
                 }
-            };
+            }
         }
         let remaining = timeout.saturating_sub(started.elapsed());
-        let poll_interval = WORKER_POLL_INTERVAL.min(remaining);
-        if let Some((status, process_elapsed)) = exit {
-            // Descendants can retain stderr after the group leader exits.
-            // Poll while waiting for EOF so cancellation still reaches them.
-            match stderr_tail.recv_timeout(poll_interval) {
-                Ok(stderr) => break Some((status, process_elapsed, stderr)),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => {
-                    stop_benchmark_process(&mut child)?;
-                    return Err(CliError::Process("benchmark stderr reader stopped".into()));
-                }
-            }
-        } else {
-            thread::sleep(poll_interval);
-        }
         if remaining.is_zero() {
             break None;
         }
+        thread::sleep(WORKER_POLL_INTERVAL.min(remaining));
     };
 
     let memory_source = time_mode.map_or("unavailable", TimeMeasurementMode::source);
-    let Some((status, process_elapsed, stderr)) = outcome else {
+    let Some((status, stderr)) = status.zip(stderr) else {
         stop_benchmark_process(&mut child)?;
         // Give killed descendants time to close stderr. A process outside
         // the group can still own the pipe, so keep cleanup bounded.
@@ -6573,7 +6572,7 @@ fn run_measured_process_once(
     Ok(ProcessMeasurement {
         success: status.success(),
         exit_status: status.code(),
-        wall_ms: elapsed_ms(process_elapsed),
+        wall_ms: elapsed_ms(started.elapsed()),
         peak_rss_bytes: time_mode.and_then(|_| parse_time_peak_rss_bytes(&stderr)),
         memory_source,
         stderr,
@@ -6587,6 +6586,10 @@ fn stop_benchmark_process(child: &mut Child) -> Result<(), CliError> {
         let pgid = Pid::from_raw(child.id() as i32);
         match killpg(pgid, Signal::SIGKILL) {
             Ok(()) | Err(Errno::ESRCH) => Ok(()),
+            // Darwin can return EPERM when the group contains only exited
+            // processes. Reap the leader without signaling its ID again.
+            #[cfg(target_vendor = "apple")]
+            Err(Errno::EPERM) if child.try_wait().is_ok_and(|status| status.is_some()) => Ok(()),
             Err(error) => Err(io::Error::from(error)),
         }
     };
