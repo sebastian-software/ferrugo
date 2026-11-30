@@ -20,6 +20,10 @@ path = "src/main.rs"
 ferrugo-native = { version = "0.5.0", path = "../ferrugo-native", features = ["diagnostics"] }
 ferrugo-thumbnail = { version = "0.5.0", path = "../ferrugo-thumbnail" }
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.30", default-features = false, features = ["signal"] }
+signal-hook = { version = "0.4", default-features = false }
+
 [package.metadata.docs.rs]
 no-default-features = true
 rustdoc-args = ["--cfg", "docsrs"]
