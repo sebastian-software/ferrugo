@@ -6,12 +6,15 @@
     deny(clippy::expect_used, clippy::panic, clippy::unwrap_used)
 )]
 
-use std::collections::BTreeMap;
+#[cfg(all(test, any(unix, windows)))]
+mod benchmark_process_tests;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::env;
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
@@ -31,8 +34,14 @@ use ferrugo_thumbnail::{
     PngRowStreamEncoder, Rgba, ThumbnailBackend, ThumbnailError, ThumbnailOptions,
     DEFAULT_MAX_EDGE, DEFAULT_PAGE_INDEX, DEFAULT_TIMEOUT,
 };
+#[cfg(windows)]
+use process_wrap::std::JobObject;
+#[cfg(unix)]
+use process_wrap::std::ProcessGroup;
+use process_wrap::std::{StdChildWrapper, StdCommandWrap};
 
 const WORKER_POLL_INTERVAL: Duration = Duration::from_millis(10);
+const BENCHMARK_STDERR_LIMIT: usize = 64 * 1024;
 const LOW_AMPLITUDE_VISUAL_DRIFT_MAX_DELTA: u8 = 8;
 const LOW_AMPLITUDE_VISUAL_DRIFT_P95_MAX_DELTA: u8 = 4;
 const LOW_P95_EDGE_DRIFT_MAX_MAE: f64 = 3.5;
@@ -6464,8 +6473,13 @@ fn run_measured_process_once(
     }
     command
         .stdin(Stdio::null())
-        .stdout(Stdio::piped())
+        .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    let mut command = StdCommandWrap::from(command);
+    #[cfg(unix)]
+    command.wrap(ProcessGroup::leader());
+    #[cfg(windows)]
+    command.wrap(JobObject);
 
     let started = Instant::now();
     let mut child = command.spawn().map_err(|source| CliError::Io {
@@ -6477,15 +6491,39 @@ fn run_measured_process_once(
         source,
     })?;
 
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|source| {
-            CliError::Process(format!("failed to poll benchmark process: {source}"))
-        })? {
+    let stderr = child.stderr().take();
+    let reader = match thread::Builder::new()
+        .spawn(move || stderr.map_or_else(|| Ok(String::new()), read_benchmark_stderr_tail))
+    {
+        Ok(reader) => reader,
+        Err(source) => {
+            stop_benchmark_process(child.as_mut())?;
+            return Err(CliError::Process(format!(
+                "failed to start benchmark stderr reader: {source}"
+            )));
+        }
+    };
+
+    let mut exit_status = None;
+    let (status, process_elapsed) = loop {
+        if exit_status.is_none() {
+            exit_status = match child.inner_mut().try_wait() {
+                Ok(status) => status.map(|status| (status, started.elapsed())),
+                Err(source) => {
+                    stop_benchmark_process(child.as_mut())?;
+                    return Err(CliError::Process(format!(
+                        "failed to poll benchmark process: {source}"
+                    )));
+                }
+            };
+        }
+        if let Some(status) = exit_status.filter(|_| reader.is_finished()) {
             break status;
         }
         if started.elapsed() >= timeout {
-            let _ = child.kill();
-            let _ = child.wait();
+            // A descendant can retain stderr after the group leader exits. Keep
+            // the deadline active while the reader waits for EOF.
+            stop_benchmark_process(child.as_mut())?;
             return Ok(ProcessMeasurement {
                 success: false,
                 exit_status: None,
@@ -6497,28 +6535,64 @@ fn run_measured_process_once(
                 stderr: format!("process exceeded {}s timeout", timeout.as_secs()),
             });
         }
-        thread::sleep(WORKER_POLL_INTERVAL);
+        thread::sleep(WORKER_POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
     };
 
-    let mut stderr = Vec::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_end(&mut stderr);
-    }
-    if let Some(mut pipe) = child.stdout.take() {
-        let mut stdout = Vec::new();
-        let _ = pipe.read_to_end(&mut stdout);
-    }
-    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    let stderr = reader
+        .join()
+        .map_err(|_| CliError::Process("benchmark stderr reader panicked".to_string()))?
+        .map_err(|source| {
+            CliError::Process(format!("failed to read benchmark stderr: {source}"))
+        })?;
     Ok(ProcessMeasurement {
         success: status.success(),
         exit_status: status.code(),
-        wall_ms: elapsed_ms(started.elapsed()),
+        wall_ms: elapsed_ms(process_elapsed),
         peak_rss_bytes: time_mode.and_then(|_| parse_time_peak_rss_bytes(&stderr)),
         memory_source: time_mode
             .map(TimeMeasurementMode::source)
             .unwrap_or("unavailable"),
         stderr,
     })
+}
+
+fn stop_benchmark_process(child: &mut dyn StdChildWrapper) -> Result<(), CliError> {
+    if let Err(source) = child.start_kill() {
+        // A leader may exit just before the deadline and leave no group to signal.
+        #[cfg(unix)]
+        let group_gone = source.raw_os_error() == Some(libc::ESRCH);
+        #[cfg(not(unix))]
+        let group_gone = false;
+        if !group_gone {
+            return Err(CliError::Process(format!(
+                "failed to terminate benchmark process tree: {source}"
+            )));
+        }
+    }
+    // Reap the direct child. The group/job kill also reaches the renderer
+    // and any descendants, including when /usr/bin/time is the leader.
+    child.inner_mut().wait().map_err(|source| {
+        CliError::Process(format!("failed to reap benchmark process: {source}"))
+    })?;
+    Ok(())
+}
+
+fn read_benchmark_stderr_tail(mut stderr: impl Read) -> io::Result<String> {
+    let mut tail = VecDeque::new();
+    let mut chunk = [0; 8 * 1024];
+    loop {
+        match stderr.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => {
+                let excess = (tail.len() + count).saturating_sub(BENCHMARK_STDERR_LIMIT);
+                tail.drain(..excess);
+                tail.extend(&chunk[..count]);
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(String::from_utf8_lossy(tail.make_contiguous()).into_owned())
 }
 
 fn time_l_wrapper_blocked(stderr: &str) -> bool {
