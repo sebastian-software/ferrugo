@@ -2,25 +2,43 @@
 
 Node-API bindings for Ferrugo native PDF thumbnails.
 
-Install the npm package as `ferrugo`:
+The `ferrugo` name on npm is currently reserved. The working binding is
+available as a source build from this repository.
+
+The binding exposes the stateless native backend. Each JavaScript call
+opens its own document, and rendering uses the Rust engine without PDFium.
+
+## Build from source
+
+The following commands use Node.js 24 with npm and a stable Rust toolchain.
+Install your platform's native build tools and start at the root of a Ferrugo
+checkout.
 
 ```sh
-npm install ferrugo
+cd crates/ferrugo-node
+npm ci
+npm run build:debug
+npm test
 ```
 
-The package exposes the stateless native backend only. It does not retain
-`NativeDocumentSession` across JavaScript calls and does not bundle PDFium.
+`npm ci` installs the tools for building the binding. The build creates a
+native `.node` file for your host alongside the JavaScript loader.
 
-```js
+From `crates/ferrugo-node`, load the binding you just built and try both calls
+against the checkout's sample PDF.
+
+```sh
+node --input-type=module <<'JS'
 import { readFile } from 'node:fs/promises'
-import { render, inspect } from 'ferrugo'
+import { render, inspect } from './index.js'
 
-const input = await readFile('fixtures/generated/text-page.pdf')
+const input = await readFile('../../fixtures/generated/text-page.pdf')
 const image = await render(input, { outputFormat: 'png', maxEdge: 256 })
 const metadata = await inspect(input)
 
 console.log(image.width, image.height, image.data.length)
 console.log(metadata.pageCount)
+JS
 ```
 
 ## API
@@ -40,9 +58,9 @@ validation failures use `code: "invalid-argument"`.
 
 ## Distribution
 
-The npm package follows the standard napi-rs layout: the main `ferrugo`
-package carries only the JS loader and type definitions, and the prebuilt
-binaries ship as scoped per-platform packages
+The release workflow is configured for the standard napi-rs layout. The main
+`ferrugo` package is intended to carry the JS loader and type definitions,
+with native binaries in scoped per-platform packages
 (`@ferrugo/binding-linux-x64-gnu`, `@ferrugo/binding-darwin-arm64`, ...)
 referenced through `optionalDependencies`. npm
 installs exactly the binary matching the host `os`/`cpu`/`libc`; there is no

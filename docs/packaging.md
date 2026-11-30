@@ -123,9 +123,10 @@ except for the Rust standard library and normal Cargo build tooling.
 
 ## Node-API Package
 
-`crates/ferrugo-node` builds the npm package named `ferrugo`. The Rust crate is
-kept in the workspace for normal formatting, Clippy, and test coverage, but it
-is marked `publish = false`; npm is the distribution boundary for this binding.
+The `ferrugo` name on npm is currently reserved. To use the binding, follow
+the [source-build guide](../crates/ferrugo-node/README.md#build-from-source).
+The Rust crate remains in the workspace for formatting, Clippy, and test
+coverage and is marked `publish = false`.
 
 The package exposes the stateless Rust-native backend through Node-API:
 
@@ -143,7 +144,7 @@ npm run build:debug
 npm test
 ```
 
-Release prebuilds are produced for:
+The release workflow configures prebuilds for seven targets.
 
 - `x86_64-apple-darwin`
 - `aarch64-apple-darwin`
@@ -153,16 +154,18 @@ Release prebuilds are produced for:
 - `x86_64-unknown-linux-musl`
 - `aarch64-unknown-linux-musl`
 
-When Release Please creates a GitHub release, the publish workflow builds those
-`.node` artifacts, downloads them into `crates/ferrugo-node`, runs
-`npm run prepack`, and publishes the npm package with `NPM_TOKEN`.
+When Release Please creates a GitHub release, the publish workflow is
+configured to build the `.node` artifacts and stage them in platform packages
+such as `@ferrugo/binding-linux-x64-gnu` and `@ferrugo/binding-darwin-arm64`.
+The workflow uses npm trusted publishing for those packages and the `ferrugo`
+wrapper, which pins the platform packages as optional dependencies.
 
-The current npm release shape is one public wrapper package named `ferrugo`
-containing the prebuilt native bindings prepared by the release workflow. The
-generated Node-API loader can also resolve platform-specific packages such as
-`ferrugo-linux-x64-gnu` or `ferrugo-darwin-arm64`, but the workflow does not yet
-publish separate optional npm packages for each target. Add that split before
-claiming separate per-platform npm output packages.
+Before documenting an npm install, verify the published version in a fresh
+consumer project outside the source checkout. Check that npm installs the
+matching platform dependency with its native `.node` file, then import
+`render` and `inspect` from the installed `ferrugo` package and run both on a
+sample PDF. Confirm that rendering returns a valid PNG and inspection returns
+the expected page count.
 
 ## Consumer Migration Checklist
 
