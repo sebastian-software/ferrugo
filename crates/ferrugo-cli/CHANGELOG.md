@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.1](https://github.com/sebastian-software/ferrugo/compare/ferrugo-v0.5.0...ferrugo-v0.5.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **cli:** drain and terminate benchmark renderer processes ([#188](https://github.com/sebastian-software/ferrugo/issues/188)) ([7c954d6](https://github.com/sebastian-software/ferrugo/commit/7c954d606af43ffd68c79175526983046f1f5fcd))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * ferrugo-native bumped from 0.5.0 to 0.5.1
+    * ferrugo-thumbnail bumped from 0.5.0 to 0.5.1
+
 ## [0.5.0](https://github.com/sebastian-software/ferrugo/compare/ferrugo-v0.4.0...ferrugo-v0.5.0) (2026-07-05)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/sebastian-software/ferrugo/compare/ferrugo-syntax-v0.5.0...ferrugo-syntax-v0.5.1) (2026-11-30)
+
+
+### Miscellaneous Chores
+
+* **ferrugo-syntax:** Synchronize ferrugo versions
+
 ## [0.5.0](https://github.com/sebastian-software/ferrugo/compare/ferrugo-syntax-v0.4.0...ferrugo-syntax-v0.5.0) (2026-07-05)
 
 
