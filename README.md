@@ -25,7 +25,7 @@ public surface.
 The default product path is Rust-native and PDFium-free.
 
 - The CLI and Rust library render with the native backend.
-- The Node package exposes the same stateless native backend through Node-API.
+- The source-built Node.js binding exposes the same stateless native backend.
 - PDFium is not a runtime dependency and is not bundled.
 - External renderers are maintainer-only comparison oracles.
 - CI covers formatting, Clippy, locked tests, fuzz smoke, golden images,
@@ -40,8 +40,8 @@ boundaries are tracked in reports, policies, and backlogs.
 Good fit:
 
 - Generate preview thumbnails in a Rust service or local CLI workflow.
-- Generate preview thumbnails from Node.js through the `ferrugo` Node-API
-  package.
+- Generate preview thumbnails from Node.js with a source build of the
+  Node-API binding.
 - Test native rendering against generated and curated fixture corpora.
 - Compare native output against reference renderers during maintainer work.
 - Run bounded server-side rendering experiments with explicit memory and
@@ -65,8 +65,8 @@ Choose the entry point that matches how you want to use Ferrugo:
 - CLI users install the `ferrugo` binary and call it from scripts, shell jobs,
   or local automation.
 - Rust library users depend on `ferrugo-thumbnail` plus `ferrugo-native`.
-- Node.js users install the npm package named `ferrugo` and call the Node-API
-  binding.
+- Node.js users can build the binding from a repository checkout using the
+  [Node.js binding guide](crates/ferrugo-node/README.md#build-from-source).
 
 CLI requirements:
 
@@ -109,17 +109,16 @@ For local development without installing the binary, use:
 cargo run -p ferrugo --no-default-features -- --version
 ```
 
-The user guide has the longer CLI, Rust API, and Node.js examples.
+The user guide has longer CLI and Rust API examples and links to the Node.js
+source-build instructions.
 
 ## Entry points
-
-Ferrugo has three public consumer surfaces:
 
 | User group | Package | Use it for |
 | --- | --- | --- |
 | CLI users | Rust crate `ferrugo`, binary `ferrugo` | Shell scripts, local automation, CI probes, and one-off thumbnail renders. |
 | Rust applications | `ferrugo-thumbnail` with `ferrugo-native` | Service-side thumbnail rendering with typed Rust errors and explicit budgets. |
-| Node.js applications | npm package `ferrugo` | Async `render` and `inspect` calls through Node-API. |
+| Node.js applications | `crates/ferrugo-node` (build from source) | Async `render` and `inspect` calls through Node-API. |
 
 ## How it works
 
@@ -142,33 +141,10 @@ binding. PDFium handles and fallback state are not part of the runtime API.
 
 ## Node.js Binding
 
-The npm package is named `ferrugo`. Install it when the application runtime is
-Node.js:
-
-```sh
-npm install ferrugo
-```
-
-It exposes the stateless native backend through Node-API so rendering work runs
-on the Node worker pool and returns plain JavaScript objects plus `Buffer`
-payloads.
-
-```js
-import { readFile } from 'node:fs/promises'
-import { render, inspect } from 'ferrugo'
-
-const input = await readFile('fixtures/generated/text-page.pdf')
-const thumbnail = await render(input, { outputFormat: 'png', maxEdge: 256 })
-const metadata = await inspect(input)
-
-console.log(thumbnail.width, thumbnail.height, thumbnail.data.length)
-console.log(metadata.pageCount)
-```
-
-The binding mirrors the Rust facade defaults. Errors carry a stable `code`
-matching the Rust error class and unsupported-feature errors also include a
-`bucket` property. Set `timeoutMs` for deterministic render cancellation; this
-first binding does not expose a separate JavaScript cancellation signal.
+The `ferrugo` name on npm is currently reserved. To try the Node-API binding,
+[build it from a repository checkout](crates/ferrugo-node/README.md#build-from-source)
+and run the local `render` and `inspect` example. The binding runs native work
+on the Node.js worker pool and returns JavaScript objects and `Buffer` payloads.
 
 ## Performance snapshot
 
@@ -261,7 +237,8 @@ Start here:
 
 - [User guide](docs/guides/1-0-user-guide.md) for install, CLI, Rust API,
   error handling, and troubleshooting examples.
-- [Node package README](crates/ferrugo-node/README.md) for the Node-API binding.
+- [Node.js binding guide](crates/ferrugo-node/README.md) for building and calling
+  the Node-API binding.
 - [Documentation guide](docs/README.md) for a reader-friendly map of the docs.
 - [Rust-native backend](docs/backend/native.md) for the current renderer
   contract and limits.

@@ -173,6 +173,13 @@ Single-page native renders enforce `ThumbnailOptions::timeout`; callers that
 need to abort work explicitly can use `render_with_cancellation` or session
 `render_page_with_cancellation` with `RenderCancellation`.
 
+## Try the Node.js binding
+
+The `ferrugo` name on npm is currently reserved. The
+[Node.js binding guide](../../crates/ferrugo-node/README.md#build-from-source)
+shows how to build from a repository checkout and run `render` and `inspect`
+with the resulting local binding.
+
 ## Handle Unsupported Documents
 
 Unsupported documents are part of the public contract, not exceptional string
