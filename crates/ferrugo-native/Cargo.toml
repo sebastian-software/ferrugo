@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Rust-native PDF thumbnail backend for Ferrugo."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "thumbnail", "renderer", "rust"]

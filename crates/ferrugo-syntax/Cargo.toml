@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Low-level borrowed PDF byte syntax primitives for Ferrugo."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "parser", "syntax", "rust"]

@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Row-kernel boundary for Ferrugo raster compositing."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "rendering", "simd", "raster"]

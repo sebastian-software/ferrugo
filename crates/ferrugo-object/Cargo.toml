@@ -5,6 +5,7 @@ edition.workspace = true
 description = "PDF object graph, xref, and stream decoding for Ferrugo."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "object", "xref", "parser"]

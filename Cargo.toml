@@ -29,6 +29,7 @@ edition = "2021"
 description = "Rust-native PDF thumbnail and rendering components."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/sebastian-software/ferrugo"
+homepage = "https://sebastian-software.github.io/ferrugo/"
 rust-version = "1.81"
 
 [workspace.lints.rust]
