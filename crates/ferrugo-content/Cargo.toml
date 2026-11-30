@@ -5,6 +5,7 @@ edition.workspace = true
 description = "PDF content stream tokenizer and operator model for Ferrugo."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "content", "parser", "graphics"]

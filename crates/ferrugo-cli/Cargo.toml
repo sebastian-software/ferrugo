@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Rust-native PDF thumbnail CLI for bounded server-side previews."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "thumbnail", "renderer", "cli", "rust"]

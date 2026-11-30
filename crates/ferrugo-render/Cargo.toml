@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Display-list and raster rendering primitives for Ferrugo."
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 rust-version.workspace = true
 readme = "README.md"
 keywords = ["pdf", "rendering", "raster", "graphics"]
