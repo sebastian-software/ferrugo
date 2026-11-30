@@ -67,16 +67,22 @@ fn timed_out_renderers_stop_descendants_even_if_the_leader_exited() {
                 std::process::id()
             ));
             let measurement = run_fixture(mode, &heartbeat, Duration::from_secs(1), time_mode);
-            let stopped = fs::read(&heartbeat).expect("renderer descendant should have started");
+            let stopped =
+                fs::metadata(&heartbeat).expect("renderer descendant should have started");
             thread::sleep(Duration::from_millis(150));
-            let later = fs::read(&heartbeat).expect("read renderer heartbeat after timeout");
+            let later = fs::metadata(&heartbeat).expect("read renderer heartbeat after timeout");
             fs::remove_file(&heartbeat).expect("remove renderer heartbeat");
 
             assert!(!measurement.success, "{mode} {time_mode:?}");
             assert_eq!(measurement.exit_status, None);
             assert_eq!(measurement.peak_rss_bytes, None);
             assert_eq!(measurement.stderr, "process exceeded 1s timeout");
-            assert_eq!(stopped, later, "renderer descendant survived the timeout");
+            assert!(stopped.len() > 0, "renderer descendant wrote a heartbeat");
+            assert_eq!(
+                stopped.len(),
+                later.len(),
+                "renderer descendant survived the timeout"
+            );
         }
     }
 }
@@ -117,8 +123,11 @@ fn child_fixture() {
         }
         "heartbeat" => {
             let path = env::var_os(HEARTBEAT_PATH).expect("benchmark fixture heartbeat path");
-            for tick in 0..150 {
-                fs::write(&path, tick.to_string()).expect("record renderer heartbeat");
+            let mut heartbeat = fs::File::create(path).expect("create renderer heartbeat");
+            for _ in 0..150 {
+                heartbeat
+                    .write_all(b".")
+                    .expect("record renderer heartbeat");
                 thread::sleep(Duration::from_millis(20));
             }
         }

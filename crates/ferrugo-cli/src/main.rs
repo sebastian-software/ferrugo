@@ -17,6 +17,7 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -6492,66 +6493,70 @@ fn run_measured_process_once(
     })?;
 
     let stderr = child.stderr().take();
-    let reader = match thread::Builder::new()
-        .spawn(move || stderr.map_or_else(|| Ok(String::new()), read_benchmark_stderr_tail))
-    {
-        Ok(reader) => reader,
-        Err(source) => {
-            stop_benchmark_process(child.as_mut())?;
-            return Err(CliError::Process(format!(
-                "failed to start benchmark stderr reader: {source}"
-            )));
-        }
-    };
+    let (sender, stderr_tail) = mpsc::sync_channel(1);
+    if let Err(source) = thread::Builder::new().spawn(move || {
+        let tail = stderr.map_or_else(|| Ok(String::new()), read_benchmark_stderr_tail);
+        let _ = sender.send(tail);
+    }) {
+        stop_benchmark_process(child.as_mut())?;
+        return Err(CliError::Process(format!(
+            "failed to start benchmark stderr reader: {source}"
+        )));
+    }
 
-    let mut exit_status = None;
-    let (status, process_elapsed) = loop {
-        if exit_status.is_none() {
-            exit_status = match child.inner_mut().try_wait() {
-                Ok(status) => status.map(|status| (status, started.elapsed())),
-                Err(source) => {
-                    stop_benchmark_process(child.as_mut())?;
-                    return Err(CliError::Process(format!(
-                        "failed to poll benchmark process: {source}"
-                    )));
+    let outcome = loop {
+        match child.inner_mut().try_wait() {
+            Ok(Some(status)) => {
+                let process_elapsed = started.elapsed();
+                // Descendants can retain stderr after the group leader exits.
+                match stderr_tail.recv_timeout(timeout.saturating_sub(process_elapsed)) {
+                    Ok(stderr) => break Some((status, process_elapsed, stderr)),
+                    Err(RecvTimeoutError::Timeout) => break None,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        stop_benchmark_process(child.as_mut())?;
+                        return Err(CliError::Process("benchmark stderr reader stopped".into()));
+                    }
                 }
-            };
+            }
+            Ok(None) => {}
+            Err(source) => {
+                stop_benchmark_process(child.as_mut())?;
+                return Err(CliError::Process(format!(
+                    "failed to poll benchmark process: {source}"
+                )));
+            }
         }
-        if let Some(status) = exit_status.filter(|_| reader.is_finished()) {
-            break status;
+        let remaining = timeout.saturating_sub(started.elapsed());
+        if remaining.is_zero() {
+            break None;
         }
-        if started.elapsed() >= timeout {
-            // A descendant can retain stderr after the group leader exits. Keep
-            // the deadline active while the reader waits for EOF.
-            stop_benchmark_process(child.as_mut())?;
-            return Ok(ProcessMeasurement {
-                success: false,
-                exit_status: None,
-                wall_ms: elapsed_ms(started.elapsed()),
-                peak_rss_bytes: None,
-                memory_source: time_mode
-                    .map(TimeMeasurementMode::source)
-                    .unwrap_or("unavailable"),
-                stderr: format!("process exceeded {}s timeout", timeout.as_secs()),
-            });
-        }
-        thread::sleep(WORKER_POLL_INTERVAL.min(timeout.saturating_sub(started.elapsed())));
+        thread::sleep(WORKER_POLL_INTERVAL.min(remaining));
     };
 
-    let stderr = reader
-        .join()
-        .map_err(|_| CliError::Process("benchmark stderr reader panicked".to_string()))?
-        .map_err(|source| {
-            CliError::Process(format!("failed to read benchmark stderr: {source}"))
-        })?;
+    let memory_source = time_mode.map_or("unavailable", TimeMeasurementMode::source);
+    let Some((status, process_elapsed, stderr)) = outcome else {
+        stop_benchmark_process(child.as_mut())?;
+        // Give killed descendants time to close stderr. A process outside
+        // the group can still own the pipe, so keep cleanup bounded.
+        let _ = stderr_tail.recv_timeout(WORKER_POLL_INTERVAL);
+        return Ok(ProcessMeasurement {
+            success: false,
+            exit_status: None,
+            wall_ms: elapsed_ms(started.elapsed()),
+            peak_rss_bytes: None,
+            memory_source,
+            stderr: format!("process exceeded {}s timeout", timeout.as_secs()),
+        });
+    };
+    let stderr = stderr.map_err(|source| {
+        CliError::Process(format!("failed to read benchmark stderr: {source}"))
+    })?;
     Ok(ProcessMeasurement {
         success: status.success(),
         exit_status: status.code(),
         wall_ms: elapsed_ms(process_elapsed),
         peak_rss_bytes: time_mode.and_then(|_| parse_time_peak_rss_bytes(&stderr)),
-        memory_source: time_mode
-            .map(TimeMeasurementMode::source)
-            .unwrap_or("unavailable"),
+        memory_source,
         stderr,
     })
 }
