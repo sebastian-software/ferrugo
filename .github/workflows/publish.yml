@@ -19,13 +19,13 @@ permissions:
 
 jobs:
   release-please:
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     permissions:
+      actions: write
       contents: write
       issues: write
       pull-requests: write
-    outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
 
     steps:
       - name: Check out repository
@@ -40,11 +40,33 @@ jobs:
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Start publication on the release tag
+        if: steps.release.outputs['crates/ferrugo-cli--tag_name'] != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs['crates/ferrugo-cli--tag_name'] }}
+        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+
+  verify-release:
+    if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/ferrugo-v') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tag is a published release from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' | grep -Fx false
 
   publish-rust:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    needs: verify-release
     runs-on: ubuntu-24.04
+    environment: npm-release
     permissions:
       contents: read
       id-token: write
@@ -75,8 +97,7 @@ jobs:
         run: bash scripts/publish_crates.sh
 
   build-node-prebuilds:
-    needs: release-please
-    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
+    needs: verify-release
     name: Node prebuild (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     permissions:
@@ -141,10 +162,10 @@ jobs:
 
   publish-node:
     needs:
-      - release-please
+      - verify-release
       - build-node-prebuilds
-    if: ${{ needs.release-please.outputs.releases_created == 'true' }}
     runs-on: ubuntu-24.04
+    environment: npm-release
     permissions:
       contents: read
       # npm trusted publishing (OIDC), mirroring the crates.io publish job.
