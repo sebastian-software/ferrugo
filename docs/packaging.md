@@ -284,8 +284,15 @@ Release Please infer the next SemVer version from the merged change history.
 The manifest records the last released package state, not a planning target for
 the next release.
 
-- `.github/workflows/publish.yml` runs on pushes to `main` and on manual
-  dispatch.
+- `.github/workflows/publish.yml` runs Release Please on pushes to `main`.
+  When Release Please creates the GitHub release, the workflow dispatches
+  itself on the exact `ferrugo-v*` tag.
+- Before building or publishing, the tag run verifies that the dispatch
+  input matches its ref, the commit is reachable from `main`, and the
+  GitHub release is published. The Rust workspace and npm package versions
+  must match the tag. The registry jobs run automatically in the
+  tag-restricted `npm-release` environment. To retry dispatch, select the
+  same tag as the workflow ref and enter it in the `tag` input.
 - The first job runs `googleapis/release-please-action` with
   `.release-please-config.json` and `.release-please-manifest.json`.
 - The config uses `cargo-workspace` plus `linked-versions`, so the Ferrugo
@@ -316,6 +323,9 @@ Repository setup required outside Git:
    `ferrugo-simd`, `ferrugo-render`, `ferrugo-native`, and `ferrugo`.
 3. Point each trusted publisher at repository `sebastian-software/ferrugo` and
    workflow `.github/workflows/publish.yml`.
+4. Configure the `npm-release` environment to allow deployment from
+   `ferrugo-v*` tags and use the workflow for npm Trusted Publishing on the
+   wrapper and platform packages.
 
 
 The workspace package dry-run validates the full local release train through
