@@ -289,7 +289,8 @@ the next release.
   itself on the exact `ferrugo-v*` tag.
 - Before building or publishing, the tag run verifies that the dispatch
   input matches its ref, the commit is reachable from `main`, and the
-  GitHub release is published. The registry jobs run automatically in the
+  GitHub release is published. The Rust workspace and npm package versions
+  must match the tag. The registry jobs run automatically in the
   tag-restricted `npm-release` environment. To retry dispatch, select the
   same tag as the workflow ref and enter it in the `tag` input.
 - The first job runs `googleapis/release-please-action` with
