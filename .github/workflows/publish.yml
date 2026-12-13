@@ -9,10 +9,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to (re)publish, for example ferrugo-v0.2.0'
+        required: true
+        type: string
 
 concurrency:
-  group: publish-${{ github.ref }}
-  cancel-in-progress: false
+  group: publish-${{ github.repository }}
+  queue: max
 
 permissions:
   contents: read
@@ -41,27 +46,38 @@ jobs:
           manifest-file: .release-please-manifest.json
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Start publication on the release tag
-        if: steps.release.outputs['crates/ferrugo-cli--tag_name'] != ''
+        if: >-
+          ${{ steps.release.outputs.releases_created == 'true' &&
+            steps.release.outputs['crates/ferrugo-cli--tag_name'] != '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs['crates/ferrugo-cli--tag_name'] }}
-        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+        run: gh workflow run publish.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG" -f tag="$RELEASE_TAG"
 
   verify-release:
     if: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/ferrugo-v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
+      - name: Require the exact release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: '[[ "$RELEASE_TAG" == ferrugo-v* && "$GITHUB_REF" == "refs/tags/$RELEASE_TAG" ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Verify the tag is a published release from main
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git merge-base --is-ancestor HEAD origin/main
-          gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft' | grep -Fx false
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' | grep -Fx false
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   publish-rust:
     needs: verify-release
@@ -74,6 +90,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -126,6 +145,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -177,6 +199,9 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify-release.outputs.sha }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -215,7 +240,9 @@ jobs:
       - name: Check staged platform packages
         working-directory: crates/ferrugo-node
         run: |
-          count="$(ls -1 npm/*/ferrugo.*.node | wc -l)"
+          shopt -s nullglob
+          prebuilds=(npm/*/ferrugo.*.node)
+          count="${#prebuilds[@]}"
           echo "staged platform prebuilds: ${count}"
           test "${count}" -ge 7
 
